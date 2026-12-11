@@ -1,0 +1,29 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Gradle が生成する Swift Package
+shared/SwiftPackage/
+
+# Swift / Xcode
+swift-demo/.build/
+swift-demo/.swiftpm/
+iosApp/*.xcodeproj
+xcuserdata/
+DerivedData/
+
+# scripts/verify-all.sh のログ
+logs/
+*-log.txt
+
+# ビルド時間計測 (bench/measure.sh)
+bench/worktrees/
+bench/DerivedData/
+bench/results/logs/
+bench/consumers/*/BenchConsumer.xcodeproj
+shared/src/commonMain/kotlin/com/example/kmptest/BenchTouch.kt
+__pycache__/

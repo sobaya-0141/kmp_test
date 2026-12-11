@@ -1,0 +1,33 @@
+# 計測用の最小 iOS アプリ (Swift export 版)。bench/measure.sh が使う。
+# Gradle が生成した Swift Package (shared/SwiftPackage/Debug) を取り込んでビルドする。
+# Swift export では Kotlin の API に対応する Swift のソースが生成され、それを Xcode 側でコンパイルするので、
+# その時間がここで測れる。
+name: BenchConsumer
+options:
+  bundleIdPrefix: com.example.kmptest.bench
+  deploymentTarget:
+    iOS: "18.0"
+  postGenCommand: python3 ../../../scripts/fix-xcode-package-references.py BenchConsumer.xcodeproj
+
+packages:
+  Shared:
+    path: ../../../shared/SwiftPackage/Debug
+
+targets:
+  BenchConsumer:
+    type: application
+    platform: iOS
+    sources:
+      - ../Sources
+    scheme: {}
+    dependencies:
+      - package: Shared
+        product: SharedLibrary
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.kmptest.bench.swiftexport
+        SWIFT_VERSION: "5.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        CODE_SIGNING_ALLOWED: NO

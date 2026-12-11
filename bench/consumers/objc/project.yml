@@ -1,0 +1,27 @@
+# 計測用の最小 iOS アプリ (ObjC export 版。SKIE あり/なしの両方で使う)。bench/measure.sh が使う。
+# Gradle が作った Shared.framework (iosSimulatorArm64 / Debug) を直接リンクする。
+# SKIE の Swift ラッパーは Gradle のリンク時に framework の中でコンパイル済みなので、
+# Xcode 側の時間は主に「ヘッダの読み込み + リンク」になる。
+name: BenchConsumer
+options:
+  bundleIdPrefix: com.example.kmptest.bench
+  deploymentTarget:
+    iOS: "18.0"   # Swift export 版と条件を揃えるため同じにしている
+
+targets:
+  BenchConsumer:
+    type: application
+    platform: iOS
+    sources:
+      - ../Sources
+    scheme: {}
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.kmptest.bench.objc
+        SWIFT_VERSION: "5.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../../shared/build/bin/iosSimulatorArm64/debugFramework"
+        OTHER_LDFLAGS: "$(inherited) -framework Shared"
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        CODE_SIGNING_ALLOWED: NO
