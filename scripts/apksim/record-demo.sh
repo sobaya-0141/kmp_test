@@ -11,12 +11,6 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
   ./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest
 fi
 
-# 日本語表示のプロファイルが無ければ作る
-if [ ! -f "$HOME/.config/droidsim/profiles/phone-ja.json" ]; then
-  scripts/apksim/make-profile.sh phone-ja ja-JP
-fi
-
-export APKSIM_PROFILE=${APKSIM_PROFILE:-phone-ja}
 export APKSIM_INSTANCE=${APKSIM_INSTANCE:-kmptest-demo}
 export APP_APK=androidApp/build/outputs/apk/debug/androidApp-debug.apk
 export TEST_APK=androidApp/build/outputs/apk/androidTest/debug/androidApp-debug-androidTest.apk

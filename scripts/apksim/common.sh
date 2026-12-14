@@ -6,13 +6,11 @@
 # 環境変数で変えられる値:
 #   APKSIM_INSTANCE  インスタンス名 (データは ~/.apksim/run/<名前>)        既定: ci
 #   APKSIM_ADB_PORT  adbd のポート。5555 なら adb からは emulator-5554 に見える 既定: 5555
-#   APKSIM_PROFILE   端末プロファイル名 or JSON パス (phone / tablet / phone-ja など) 既定: なし(phone)
 #   APKSIM_WORK      ログや pid を置く作業ディレクトリ                       既定: build/apksim
 
 export ANDROID_CLI_APKSIM=1
 APKSIM_INSTANCE=${APKSIM_INSTANCE:-ci}
 APKSIM_ADB_PORT=${APKSIM_ADB_PORT:-5555}
-APKSIM_PROFILE=${APKSIM_PROFILE:-}
 APKSIM_WORK=${APKSIM_WORK:-build/apksim}
 mkdir -p "$APKSIM_WORK"
 APKSIM_WORK=$(cd "$APKSIM_WORK" && pwd)

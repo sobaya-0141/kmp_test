@@ -5,8 +5,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/common.sh"
 
+# adbd は --profile を受け付けない (端末は組み込みの phone プロファイル、locale は en-US になる)
 args=(adbd --instance "$APKSIM_INSTANCE" --headless --port "$APKSIM_ADB_PORT")
-if [ -n "$APKSIM_PROFILE" ]; then args+=(--profile "$APKSIM_PROFILE"); fi
 
 adb start-server >/dev/null
 rm -f "$APKSIM_WORK/serial"
