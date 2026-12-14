@@ -16,7 +16,6 @@
 // アプリ側 (または別の Swift Package) に置く必要がある。
 
 import SwiftUI
-import Shared
 
 /// StateFlow の現在値を初期値にして、以降の変化を購読する View。
 /// - Parameters:

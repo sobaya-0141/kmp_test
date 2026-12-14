@@ -23,7 +23,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,46 +33,61 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.example.kmptest.Pokemon
-import com.example.kmptest.PokemonDetail
-import com.example.kmptest.PokemonError
-import com.example.kmptest.PokemonListState
-import com.example.kmptest.PokemonListViewModel
-import com.example.kmptest.PokemonSdk
+import com.example.kmptest.AppGraph
+import com.example.kmptest.core.model.Pokemon
+import com.example.kmptest.core.model.PokemonDetail
+import com.example.kmptest.feature.pokemondetail.PokemonDetailUiState
+import com.example.kmptest.feature.pokemondetail.PokemonDetailViewModel
+import com.example.kmptest.feature.pokemonlist.PokemonListUiState
+import com.example.kmptest.feature.pokemonlist.PokemonListViewModel
 
 /*
  * Pokédex 画面 (一覧 → 詳細)。
- * iOS 版 (iosApp/KmpTestApp/PokedexView.swift) と同じ PokemonSdk / PokemonListViewModel を使っている。
- * Android は Kotlin から直接呼ぶので、Swift export の制約 (デフォルト引数など) は関係ない。
+ * 画面が触るのは ViewModel (state を描画する / 操作を伝える) だけ。
+ * iOS 版 (iosApp/KmpTestApp/PokedexView.swift) も同じ ViewModel を使っている。
  */
 @Composable
-fun PokedexScreen(sdk: PokemonSdk) {
-    // 一覧の ViewModel は詳細から戻ってきても使い回す (作り直すと毎回 refresh が走るため)
-    val viewModel = remember(sdk) { sdk.pokemonListViewModel() }
-    DisposableEffect(viewModel) { onDispose { viewModel.close() } }
+fun PokedexScreen(appGraph: AppGraph) {
+    // 一覧の ViewModel は詳細から戻ってきても使い回す
+    val listViewModel = rememberViewModel(appGraph, create = { appGraph.pokemonListViewModel() }, close = { it.close() })
 
     var selectedId by rememberSaveable { mutableStateOf<Int?>(null) }
     val id = selectedId
     if (id == null) {
-        PokemonListScreen(viewModel = viewModel, onClick = { selectedId = it.id })
+        PokemonListScreen(viewModel = listViewModel, onClick = { selectedId = it.id })
     } else {
         BackHandler { selectedId = null }
-        PokemonDetailScreen(sdk = sdk, id = id, onBack = { selectedId = null })
+        // 詳細の ViewModel は表示する ID ごとに作り、画面を離れたら close() される
+        val detailViewModel = rememberViewModel(id, create = { appGraph.pokemonDetailViewModel(id) }, close = { it.close() })
+        PokemonDetailScreen(viewModel = detailViewModel, onBack = { selectedId = null })
     }
+}
+
+/**
+ * 共通 ViewModel を Compose の画面に結び付ける。key が変わるか画面から外れたら close() する。
+ * (共通 ViewModel は androidx の ViewModel ではないので、画面回転では作り直される。
+ *  データは Room のキャッシュから出るので、見た目はほぼ変わらない)
+ */
+@Composable
+private fun <VM : Any> rememberViewModel(key: Any, create: () -> VM, close: (VM) -> Unit): VM {
+    val viewModel = remember(key) { create() }
+    DisposableEffect(viewModel) {
+        onDispose { close(viewModel) }
+    }
+    return viewModel
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PokemonListScreen(viewModel: PokemonListViewModel, onClick: (Pokemon) -> Unit) {
-    // iOS では SKIE の Observing が無いので自作の FlowObserver を使うが、Android は collectAsState() だけ
     val state by viewModel.state.collectAsState()
 
     when (val s = state) {
-        PokemonListState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        PokemonListUiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
 
-        is PokemonListState.Failure -> Column(
+        is PokemonListUiState.Failure -> Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -82,13 +96,12 @@ private fun PokemonListScreen(viewModel: PokemonListViewModel, onClick: (Pokemon
             Button(onClick = viewModel::refresh, modifier = Modifier.padding(top = 16.dp)) { Text("再試行") }
         }
 
-        is PokemonListState.Content -> PullToRefreshBox(
+        is PokemonListUiState.Content -> PullToRefreshBox(
             isRefreshing = s.isRefreshing,
             onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                // キャッシュは出せているが最新化に失敗したとき
                 s.errorMessage?.let { message ->
                     item {
                         Text(
@@ -119,27 +132,27 @@ private fun PokemonListScreen(viewModel: PokemonListViewModel, onClick: (Pokemon
 }
 
 @Composable
-private fun PokemonDetailScreen(sdk: PokemonSdk, id: Int, onBack: () -> Unit) {
-    var detail by remember(id) { mutableStateOf<PokemonDetail?>(null) }
-    var error by remember(id) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(id) {
-        try {
-            // Android (Kotlin) からは forceRefresh を省略できる。Swift からはオーバーロードで対応
-            detail = sdk.pokemonDetail(id)
-        } catch (e: PokemonError) {
-            error = e.message
-        }
-    }
+private fun PokemonDetailScreen(viewModel: PokemonDetailViewModel, onBack: () -> Unit) {
+    val state by viewModel.state.collectAsState()
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        TextButton(onClick = onBack) { Text("← 一覧に戻る") }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onBack) { Text("← 一覧に戻る") }
+            TextButton(onClick = viewModel::refresh) { Text("再取得") }
+        }
 
-        val d = detail
-        when {
-            d != null -> PokemonDetailContent(d)
-            error != null -> Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        when (val s = state) {
+            PokemonDetailUiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+
+            is PokemonDetailUiState.Failure -> Text(s.message, color = MaterialTheme.colorScheme.error)
+
+            is PokemonDetailUiState.Content -> {
+                if (s.isRefreshing) CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                s.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                PokemonDetailContent(s.detail)
+            }
         }
     }
 }

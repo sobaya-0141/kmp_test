@@ -1,5 +1,5 @@
 import SwiftUI
-import Shared
+import SwiftExportSample   // :sample:swiftexport (Swift export の検証用コード)
 
 struct ContentView: View {
     // Kotlin の class をそのまま保持 (ViewModel 的に使う)

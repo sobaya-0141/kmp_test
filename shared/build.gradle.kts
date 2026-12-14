@@ -1,135 +1,96 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.swiftexport.ExperimentalSwiftExportDsl
 
+/*
+ * :shared = アプリの「組み立て役」
+ *   - Metro の DI グラフ (全モジュールの部品をここで組み立てる)
+ *   - Android / iOS の UI に渡す入口 (AppGraph)
+ *   - iOS 向けの書き出し (Swift export)
+ *
+ * UI から見えるのは AppGraph が返す ViewModel と UiState (+ モデル) だけ。
+ * UseCase / Repository / Ktor / Room は implementation で取り込んでいるので、UI からも Swift からも見えない。
+ */
 plugins {
-    alias(libs.plugins.kotlinMultiplatform)
-    // AGP 9 の KMP 専用 Android ライブラリプラグイン (com.android.library は KMP と併用不可になった)
-    alias(libs.plugins.androidMultiplatformLibrary)
-    // PokeAPI の JSON を DTO に変換する
-    alias(libs.plugins.kotlinSerialization)
-    // Room のコード生成 (DAO / Database の実装) は KSP で行う
-    alias(libs.plugins.ksp)
-    alias(libs.plugins.room3)
-    // Metro は KSP ではなく Kotlin コンパイラプラグインとして動く (runtime 依存も自動で追加される)
+    id("kmptest.kmp.library")
     alias(libs.plugins.metro)
 
-    // ❌ SKIE はここに足せません。
-    //    SKIE (co.touchlab.skie) は「Objective-C export (binaries.framework)」の出力に
-    //    Swift ラッパーを被せるプラグインです。Swift export は ObjC ヘッダを作らないので
-    //    両者は排他です。SKIE を試したい場合は export { swift {} } を消して
-    //    binaries.framework { } + id("co.touchlab.skie") の構成にする必要があります。
+    // ❌ SKIE はここに足せません (Swift export と SKIE は排他。比較用の objc-skie ブランチを参照)
 }
 
-// ── ビルド時間計測 (bench/measure.sh) 用のスイッチ。普段の開発では何も指定しなくてよい ──
+// ── ビルド時間計測 (bench/measure.sh) 用。普段は何も指定しなくてよい ──
 //   -Pkmptest.iosExport=swift|objc  iOS 向けの書き出し方式 (既定: swift = Swift export)
-//   -Pkmptest.bench=true            Apple ターゲットを iosSimulatorArm64 だけにする (計測を公平・短時間にするため)
-//   -Pkmptest.benchSize=N           ダミーの公開 API を N ファイル生成して commonMain に足す (規模を大きくしたときの傾向を見る)
 val iosExport = providers.gradleProperty("kmptest.iosExport").getOrElse("swift")
-val benchMode = providers.gradleProperty("kmptest.bench").map { it.toBoolean() }.getOrElse(false)
-val benchSize = providers.gradleProperty("kmptest.benchSize").map { it.toInt() }.getOrElse(0)
 require(iosExport == "swift" || iosExport == "objc") { "kmptest.iosExport must be swift or objc but was $iosExport" }
-apply(from = rootProject.file("bench/bench-sources.gradle.kts"))
 
 kotlin {
-    // Android ターゲット。Android 側は Kotlin 同士なので Swift export / SKIE は一切関係ない
-    // (デフォルト引数・ジェネリクス・MutableList など、iOS で制限があるものも全部そのまま使える)
     android {
         namespace = "com.example.kmptest.shared"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
     }
 
-    val appleTargets = if (benchMode) {
-        listOf(iosSimulatorArm64())
-    } else {
-        listOf(
-            iosArm64(),
-            iosSimulatorArm64(),
-            // macOS ターゲットも入れておくと、Xcode プロジェクト無しで `swift run` で動作確認できる (swift-demo/)
-            macosArm64(),
-        )
-    }
+    sourceSets {
+        commonMain.dependencies {
+            // UI に渡すもの (AppGraph の戻り値に出てくる)
+            implementation(projects.feature.pokemonlist)
+            implementation(projects.feature.pokemondetail)
+            // DI グラフの組み立てにだけ使うもの
+            implementation(projects.domain.pokemon)
+            implementation(projects.repository.pokemon)
+            implementation(projects.core.network)
+            implementation(projects.core.database)
 
-    // 比較用: ObjC export (従来の .framework)。SKIE を使う場合もこちらが土台になる
-    //   ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 -Pkmptest.iosExport=objc
-    if (iosExport == "objc") {
-        appleTargets.forEach { target ->
-            target.binaries.framework {
-                baseName = "Shared"
-                isStatic = true
-            }
+            // Swift export の検証用コード。api = 公開 API を丸ごと Swift に出す
+            api(projects.sample.swiftexport)
         }
     }
 
-    compilerOptions {
-        // Room の `expect object PokemonDatabaseConstructor` (expect/actual クラス) を警告なしで使うため
-        freeCompilerArgs.add("-Xexpect-actual-classes")
+    // 比較用: ObjC export (従来の .framework)
+    //   ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 -Pkmptest.iosExport=objc
+    if (iosExport == "objc") {
+        targets.withType<KotlinNativeTarget>().configureEach {
+            binaries.framework {
+                baseName = "Shared"
+                isStatic = true
+                export(projects.sample.swiftexport)
+            }
+        }
     }
 
     if (iosExport == "swift") export {
         @OptIn(ExperimentalSwiftExportDsl::class)
         swift {
-            // Swift 側の `import Shared`
+            // Swift 側の `import Shared` (AppGraph / createAppGraph が入る)
             moduleName = "Shared"
-            // このパッケージを Swift 側ではトップレベルに畳む
-            // (指定しないと ExportedKotlinPackages.com.example.kmptest.xxx のようなネストになる)
-            // → Swift に見せたい型 (PokemonSdk など) はこのパッケージに置いている
             rootPackage = "com.example.kmptest"
 
-            // ./gradlew :shared:exportDebugSwiftPackage
-            //   -> shared/SwiftPackage/Debug にローカル Swift Package が生成される
-            // iOS アプリ (iosApp/) と macOS CLI (swift-demo/) の両方がこれを参照する
+            // ./gradlew :shared:exportDebugSwiftPackage → shared/SwiftPackage/Debug
             swiftPackageIntegration {
                 outputDirectory = layout.projectDirectory.dir("SwiftPackage")
+
+                // Gradle のモジュールは Swift でもそれぞれ別のモジュールになる。名前とパッケージの畳み方をここで決める
+                //   Swift: import PokemonListFeature
+                // [⚠️ SE] Kotlin 2.5.0 では、rootPackage が効くのは api で依存しているモジュール (SwiftExportSample) だけだった。
+                //   implementation のモジュール (feature / core:model) は moduleName だけ効き、型は
+                //   ExportedKotlinPackages.com.example.kmptest.feature.pokemonlist.PokemonListViewModel のような長い名前になる。
+                //   → iOS アプリ側の iosApp/KmpTestApp/KotlinTypes.swift で typealias して短い名前で使っている
+                configure(projects.feature.pokemonlist) {
+                    moduleName = "PokemonListFeature"
+                    rootPackage = "com.example.kmptest.feature.pokemonlist"
+                }
+                configure(projects.feature.pokemondetail) {
+                    moduleName = "PokemonDetailFeature"
+                    rootPackage = "com.example.kmptest.feature.pokemondetail"
+                }
+                configure(projects.core.model) {
+                    moduleName = "PokemonModel"
+                    rootPackage = "com.example.kmptest.core.model"
+                }
+                configure(projects.sample.swiftexport) {
+                    moduleName = "SwiftExportSample"
+                    rootPackage = "com.example.kmptest"
+                }
             }
-
-            // Xcode の Run Script で ./gradlew :shared:embedSwiftExportForXcode を叩く
-            // 「直接統合」を使いたい場合はこちらを有効化 (従来の embedAndSignAppleFrameworkForXcode の置き換え)
-            // xcodeIntegration { }
         }
     }
-
-    sourceSets {
-        if (benchSize > 0) {
-            // bench/bench-sources.gradle.kts が生成したダミー API
-            commonMain { kotlin.srcDir(tasks.named("generateBenchSources")) }
-        }
-        commonMain.dependencies {
-            // Flow -> AsyncSequence, suspend -> async は coroutines が依存にあれば Swift export が自動で対応
-            // (ObjC export では SKIE か KMP-NativeCoroutines が必要だった部分)
-            implementation(libs.kotlinx.coroutines.core)
-            implementation(libs.kotlinx.serialization.json)
-
-            implementation(libs.ktor.client.core)
-            implementation(libs.ktor.client.content.negotiation)
-            implementation(libs.ktor.serialization.kotlinx.json)
-
-            implementation(libs.androidx.room3.runtime)
-            // SQLite 本体を同梱するドライバ (Android / iOS / macOS で同じ SQLite が使える)
-            implementation(libs.androidx.sqlite.bundled)
-        }
-        androidMain.dependencies {
-            implementation(libs.ktor.client.okhttp)
-        }
-        // appleMain = iOS + macOS (デフォルトの階層テンプレートで自動的に作られる)
-        appleMain.dependencies {
-            implementation(libs.ktor.client.darwin)
-        }
-    }
-}
-
-room3 {
-    // DB スキーマの JSON をここに出力する (マイグレーションの差分確認に使う。git に入れる)
-    schemaDirectory("$projectDir/schemas")
-}
-
-dependencies {
-    // Room のコンパイラはターゲットごとに KSP を走らせる必要がある
-    // (計測モードでは Apple ターゲットを減らしているので、存在する構成にだけ足す)
-    listOf(
-        "kspAndroid",
-        "kspIosArm64",
-        "kspIosSimulatorArm64",
-        "kspMacosArm64",
-    ).filter { configurations.findByName(it) != null }
-        .forEach { add(it, libs.androidx.room3.compiler) }
 }

@@ -60,28 +60,41 @@ SKIE が無いと困るのは **デフォルト引数・SwiftUI ヘルパー・S
 
 ## Pokédex (実アプリ想定の構成)
 
-[PokeAPI](https://pokeapi.co) を使った一覧・詳細の機能を、実際の開発に近い層構成で `shared` に入れています。
+[PokeAPI](https://pokeapi.co) を使った一覧・詳細の機能を、実際の開発に近いマルチモジュール構成で作っています。
 
-| 役割 | ライブラリ | 場所 (`shared/src/commonMain/kotlin/com/example/kmptest/`) | 公開範囲 |
-|---|---|---|---|
-| 入口 (ファサード) | — | `PokemonSdk.kt` (+ `androidMain` / `appleMain` の `createPokemonSdk`) | public |
-| 画面の状態 | coroutines | `PokemonListViewModel.kt` / `PokemonModels.kt` | public |
-| UseCase | — | `pokemon/domain/usecase/` | internal |
-| Repository (interface) | — | `pokemon/domain/PokemonRepository.kt` | internal |
-| Repository (実装) | — | `pokemon/data/repository/` | internal |
-| 通信 | Ktor 3.6 | `pokemon/data/remote/` | internal |
-| キャッシュ | Room 3 (KMP) | `pokemon/data/local/` | internal |
-| DI | Metro 1.6 | `pokemon/di/` | internal |
+```
+:androidApp / iosApp           UI だけ。触るのは ViewModel と UiState のみ
+        │ (ViewModel を受け取る)
+:shared                        DI グラフ (Metro) の組み立てと、UI への入口 AppGraph。iOS への書き出し (Swift export)
+        │
+:feature:pokemonlist           PokemonListViewModel + PokemonListUiState
+:feature:pokemondetail         PokemonDetailViewModel + PokemonDetailUiState
+        │ (ViewModel は UseCase だけを呼ぶ)
+:domain:pokemon                UseCase (ObservePokemonList / RefreshPokemonList / GetPokemonDetail)
+        │
+:repository:pokemon            PokemonRepository (interface は public、実装は internal)
+        │
+:core:network  :core:database  :core:model
+  Ktor + DTO     Room             Pokemon / PokemonDetail / PokemonError
+```
 
-データの流れはオフラインファーストです。画面には常に Room の内容を出し、PokeAPI からの取得は Room を更新するためだけに使います。
-2 回目以降の起動や通信できないときは、キャッシュがそのまま表示されます。
+- 依存は上から下への一方向だけ。`implementation` で依存しているので、**feature (ViewModel) から Repository は見えない**し、
+  **UI から UseCase や Repository も見えない** (書こうとするとコンパイルエラーになる)
+- DI は Metro。各モジュールの `@Inject` クラスと `@ContributesTo(AppScope::class)` の部品を、`:shared` の `AppDependencyGraph` が集めて組み立てる
+- 共通のビルド設定は `build-logic` の convention plugin (`kmptest.kmp.library`) にまとめている。`explicitApi()` もここで有効にしている
+- データの流れはオフラインファースト。画面には常に Room の内容を出し、PokeAPI からの取得は Room を更新するためだけに使う
 
 ### Swift export との付き合い方
 
-- **Swift に見せる型はルートパッケージ (`com.example.kmptest`) に置く。** `rootPackage` で Swift のトップレベルに畳まれるのはこのパッケージだけ
-- **DI / 通信 / DB は `internal` に閉じ込める。** Metro はコンパイラプラグインで `@Inject` クラスにファクトリなどを生成するので、public だと Swift export の変換対象になって失敗するリスクがある。Ktor や Room の型が公開 API に出ると、それらのライブラリまで変換対象が広がる
-- **デフォルト引数は使えない** ので、Swift から呼ぶ `PokemonSdk.pokemonDetail` は 2 つのオーバーロードにしている (SKIE なら 1 つで済む)
+- **Swift に公開するのは ViewModel / UiState / モデルだけ。** `:shared` は feature モジュールを `implementation` で取り込み、
+  公開 API (`AppGraph`) の戻り値に出てくる型だけが Swift に書き出される。UseCase / Repository / Ktor / Room は Swift に出ない
+- **ViewModel のコンストラクタは `internal`。** public にすると引数の UseCase → Repository … と芋づる式に Swift に公開されるので、
+  feature モジュール内のファクトリ (`PokemonListViewModelFactory` など) 経由で DI グラフが作る
+- **Gradle のモジュールは Swift でも別モジュールになる。** `import Shared` / `import PokemonListFeature` / `import PokemonDetailFeature` / `import PokemonModel`。
+  モジュール名は `shared/build.gradle.kts` の `configure(...)` で決めている。ただし `implementation` で依存しているモジュールには
+  `rootPackage` が効かず型名が長くなるので、`iosApp/KmpTestApp/KotlinTypes.swift` で typealias している (Kotlin 2.5.0 時点)
 - **SwiftUI から StateFlow を観測する仕組みは無い** ので、iOS は自作の `FlowObserver` で `state` を購読している (SKIE なら `Observing`)
+- **ViewModel の寿命**は iOS では `ViewModelHolder` (`@StateObject`)、Android では `rememberViewModel` で画面に結び付け、画面が消えたら `close()` する
 
 ## ビルド時間の比較 (Swift export vs ObjC export + SKIE)
 
@@ -150,26 +163,21 @@ Kotlin の各宣言がどう変換されたか (あるいはエクスポート�
 
 ```
 kmp_test/
-├── shared/                         Kotlin (KMP) モジュール
-│   ├── build.gradle.kts            export { swift { } } の設定
-│   └── src/commonMain/kotlin/com/example/kmptest/
-│       ├── Basics.kt               関数・クラス・object・data class・拡張 (凡例あり)
-│       ├── EnumsAndSealed.kt       enum / sealed
-│       ├── Coroutines.kt           suspend / Flow / StateFlow / ViewModel
-│       ├── DefaultArguments.kt     デフォルト引数 (SKIE が必要な代表例)
-│       ├── GenericsAndCollections.kt
-│       ├── InteropMisc.kt          interface 実装・継承・value class・例外
-│       ├── PokemonSdk.kt           Pokédex の入口 (ここから下が Pokédex)
-│       ├── PokemonListViewModel.kt
-│       ├── PokemonModels.kt
-│       └── pokemon/{domain,data,di}/  UseCase / Repository / Ktor / Room / Metro (internal)
+├── build-logic/                    共通のビルド設定 (convention plugin: kmptest.kmp.library)
+├── core/{model,network,database}/  モデル / Ktor / Room
+├── repository/pokemon/             PokemonRepository
+├── domain/pokemon/                 UseCase
+├── feature/{pokemonlist,pokemondetail}/  ViewModel + UiState
+├── shared/                         DI グラフ (AppGraph) と Swift export の設定
+├── sample/swiftexport/             Swift export の検証用コード (Basics.kt などの凡例付きサンプル)
 ├── androidApp/                     Jetpack Compose アプリ (PokedexScreen.kt / DemoScreen.kt)
-├── swift-demo/                     macOS CLI (swift run)
 ├── iosApp/                         SwiftUI アプリ (XcodeGen)
 │   └── KmpTestApp/
-│       ├── PokedexView.swift       Pokédex 画面
+│       ├── PokedexView.swift       Pokédex 画面 (ViewModelHolder もここ)
 │       └── FlowObserver.swift      SKIE の Observing の代わり
-└── scripts/export-swift.sh
+├── swift-demo/                     macOS CLI (swift run)
+├── bench/                          ビルド時間の計測 (measure.sh) と比較用 objc-skie ブランチの材料
+└── scripts/
 ```
 
 ## 参考

@@ -1,26 +1,42 @@
 // objc-skie ブランチ版の Pokédex 画面。
 // main (Swift export) 版の iosApp/KmpTestApp/PokedexView.swift と同じ画面を ObjC export + SKIE で書いたもの。
-// 両方を並べて見比べると、Swift から見た API の違いが分かる。
+// どちらも画面が触るのは Kotlin の ViewModel だけ。見比べると Swift から見た API の違いが分かる。
 import SwiftUI
-import Shared
+import Shared   // ObjC export では全モジュールが 1 つの framework に入るので import は 1 つ
 
 enum AppDependencies {
-    // [SKIE] トップレベル関数がグローバル関数になる (SKIE 無しだと PokemonSdk_appleKt.createPokemonSdk())
-    static let pokemonSdk = createPokemonSdk()
+    // [SKIE] トップレベル関数がグローバル関数になる (SKIE 無しだと AppGraph_appleKt.createAppGraph())
+    static let appGraph = createAppGraph()
+}
+
+/// Kotlin の ViewModel を SwiftUI の画面の寿命に結び付ける (main 版と同じ)
+final class ViewModelHolder<ViewModel>: ObservableObject {
+    let viewModel: ViewModel
+    private let close: (ViewModel) -> Void
+
+    init(_ viewModel: ViewModel, close: @escaping (ViewModel) -> Void) {
+        self.viewModel = viewModel
+        self.close = close
+    }
+
+    deinit { close(viewModel) }
 }
 
 // MARK: - 一覧
 
 struct PokedexView: View {
-    @State private var viewModel = AppDependencies.pokemonSdk.pokemonListViewModel()
-    // [SKIE] StateFlow の value が型付きで読める (SKIE 無しだと Any? になってキャストが必要)
-    @State private var state: (any PokemonListState)?
+    @StateObject private var holder = ViewModelHolder(
+        AppDependencies.appGraph.pokemonListViewModel(),
+        close: { $0.close() }
+    )
+    @State private var state: (any PokemonListUiState)?
 
     var body: some View {
+        let viewModel = holder.viewModel
         NavigationStack {
             Group {
                 if let state {
-                    content(for: state)
+                    PokemonListContent(state: state, onRefresh: { viewModel.refresh() })
                 } else {
                     ProgressView()
                 }
@@ -31,19 +47,22 @@ struct PokedexView: View {
             }
             .task {
                 // [SKIE] StateFlow がそのまま AsyncSequence として for await で回せる
-                //   Swift export 版は viewModel.state.asAsyncSequence() を自作の FlowObserver で回していた。
-                //   SKIE には SwiftUI 用の Observing ビューもある (有効化には SKIE の設定が必要なのでここでは使っていない)
+                //   Swift export 版は viewModel.state.asAsyncSequence() を自作の FlowObserver で回している
                 for await newState in viewModel.state {
                     state = newState
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func content(for state: any PokemonListState) -> some View {
+private struct PokemonListContent: View {
+    let state: any PokemonListUiState
+    let onRefresh: () -> Void
+
+    var body: some View {
         // [SKIE] onEnum(of:) で sealed interface を網羅 switch
-        //   Swift export 版は state.sealedType() で、ケースの中身に .value を挟む必要があった
+        //   Swift export 版は state.sealedType() で、ケースの中身に .value を挟む必要がある
         switch onEnum(of: state) {
         case .loading:
             ProgressView()
@@ -54,7 +73,7 @@ struct PokedexView: View {
             } description: {
                 Text(f.message)
             } actions: {
-                Button("再試行") { viewModel.refresh() }
+                Button("再試行", action: onRefresh)
             }
 
         case .content(let c):
@@ -70,7 +89,7 @@ struct PokedexView: View {
                     }
                 }
             }
-            .refreshable { viewModel.refresh() }
+            .refreshable { onRefresh() }
             .overlay(alignment: .top) {
                 if c.isRefreshing { ProgressView().padding(.top, 8) }
             }
@@ -101,55 +120,75 @@ private struct PokemonRow: View {
 // MARK: - 詳細
 
 struct PokemonDetailView: View {
-    let id: Int32
+    @StateObject private var holder: ViewModelHolder<PokemonDetailViewModel>
+    @State private var state: (any PokemonDetailUiState)?
 
-    @State private var detail: PokemonDetail?
-    @State private var errorMessage: String?
+    init(id: Int32) {
+        _holder = StateObject(wrappedValue: ViewModelHolder(
+            AppDependencies.appGraph.pokemonDetailViewModel(pokemonId: id),
+            close: { $0.close() }
+        ))
+    }
 
     var body: some View {
+        let viewModel = holder.viewModel
         Group {
-            if let detail {
-                ScrollView {
-                    VStack(spacing: 12) {
-                        AsyncImage(url: URL(string: detail.imageUrl)) { image in
-                            image.resizable().scaledToFit()
-                        } placeholder: {
-                            ProgressView()
-                        }
-                        .frame(width: 240, height: 240)
-
-                        HStack {
-                            ForEach(detail.types, id: \.self) { type in
-                                Text(type)
-                                    .padding(.horizontal, 12).padding(.vertical, 4)
-                                    .background(.thinMaterial, in: Capsule())
-                            }
-                        }
-                        Text("高さ \(detail.heightCm) cm / 重さ \(detail.weightKg, specifier: "%.1f") kg")
-                    }
-                    .padding()
-                }
-            } else if let errorMessage {
-                ContentUnavailableView("読み込めませんでした", systemImage: "exclamationmark.triangle",
-                                       description: Text(errorMessage))
+            if let state {
+                PokemonDetailContent(state: state)
             } else {
                 ProgressView()
             }
         }
-        .navigationTitle(detail.map { String(format: "No.%03d %@", $0.id, $0.name) } ?? "")
-        .task(id: id) {
-            do {
-                // [SKIE] suspend fun → async throws (SKIE 無しだと completionHandler 版しか無い)
-                detail = try await AppDependencies.pokemonSdk.pokemonDetail(id: id)
-            } catch {
-                // ObjC export の例外は NSError に包まれて届く。Kotlin の例外は kotlinException から取り出す
-                //   Swift export 版は `catch let e as PokemonError` と型で直接 catch できた (ここは Swift export の方が素直)
-                if let e = (error as NSError).kotlinException as? PokemonError {
-                    errorMessage = e.message ?? "不明なエラー"
-                } else {
-                    errorMessage = "\(error)"
-                }
+        .toolbar {
+            Button("再取得") { viewModel.refresh() }
+        }
+        .task {
+            for await newState in viewModel.state {
+                state = newState
             }
+        }
+    }
+}
+
+private struct PokemonDetailContent: View {
+    let state: any PokemonDetailUiState
+
+    var body: some View {
+        switch onEnum(of: state) {
+        case .loading:
+            ProgressView()
+
+        case .failure(let f):
+            ContentUnavailableView("読み込めませんでした", systemImage: "exclamationmark.triangle",
+                                   description: Text(f.message))
+
+        case .content(let c):
+            let detail = c.detail
+            ScrollView {
+                VStack(spacing: 12) {
+                    if c.isRefreshing { ProgressView() }
+                    if let message = c.errorMessage {
+                        Text(message).font(.footnote).foregroundStyle(.red)
+                    }
+                    AsyncImage(url: URL(string: detail.imageUrl)) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        ProgressView()
+                    }
+                    .frame(width: 240, height: 240)
+
+                    HStack {
+                        ForEach(detail.types, id: \.self) { type in
+                            Text(type)
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                                .background(.thinMaterial, in: Capsule())
+                        }
+                    }
+                    Text("高さ \(detail.heightCm) cm / 重さ \(detail.weightKg, specifier: "%.1f") kg")
+                }
+                .padding()
+            }
+            .navigationTitle(String(format: "No.%03d %@", detail.id, detail.name))
         }
     }
 }

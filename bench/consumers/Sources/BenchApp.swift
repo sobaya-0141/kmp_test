@@ -8,7 +8,7 @@ import Shared
 struct BenchApp: App {
     var body: some Scene {
         WindowGroup {
-            Text(String(describing: PokemonSdk.self))
+            Text(String(describing: AppGraph.self))
         }
     }
 }

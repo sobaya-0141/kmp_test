@@ -24,6 +24,7 @@ logs/
 bench/worktrees/
 bench/DerivedData/
 bench/results/logs/
+bench/results/logs-invalid/
 bench/consumers/*/BenchConsumer.xcodeproj
 shared/src/commonMain/kotlin/com/example/kmptest/BenchTouch.kt
 __pycache__/

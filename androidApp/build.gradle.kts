@@ -22,7 +22,12 @@ android {
 }
 
 dependencies {
-    implementation(project(":shared"))
+    // DI グラフ (AppGraph) と Swift export デモ (:sample:swiftexport は :shared の api なので一緒に見える)
+    implementation(projects.shared)
+    // 画面が使う ViewModel / UiState / モデル。UseCase や Repository のモジュールには依存しない
+    implementation(projects.feature.pokemonlist)
+    implementation(projects.feature.pokemondetail)
+    implementation(projects.core.model)
     implementation(libs.kotlinx.coroutines.android)
 
     implementation(platform(libs.androidx.compose.bom))

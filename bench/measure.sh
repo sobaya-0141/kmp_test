@@ -71,7 +71,10 @@ gradle() {   # gradle <log> <args...>
 
 xcode() {    # xcode <log>
     (cd "$CONSUMER_DIR" && env -u TOOLCHAINS xcodebuild -project BenchConsumer.xcodeproj -scheme BenchConsumer \
-        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" build) >> "$1" 2>&1
+        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED" \
+        ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build) >> "$1" 2>&1
+    # ↑ ARCHS=arm64: Kotlin 側は iosSimulatorArm64 しか作らないので、Swift Package を含む全ターゲットを arm64 に揃える
+    #   (generic destination だけだと、Swift export の Package が x86_64 用にも二重にコンパイルされて不公平になる)
 }
 
 touch_kotlin() {   # 公開関数の「中身だけ」を変える (= よくある実装の修正)
@@ -79,7 +82,7 @@ touch_kotlin() {   # 公開関数の「中身だけ」を変える (= よくあ�
 package com.example.kmptest
 
 // bench/measure.sh が差分ビルドの計測のために書き換えるファイル (git には入れない)
-fun benchTouch(): Int = $1
+public fun benchTouch(): Int = $1   // :shared は explicitApi() なので public が必要
 EOF
 }
 
@@ -116,6 +119,9 @@ for cfg in $CONFIGS; do
 
         # 準備 (計測しない): デーモン起動・依存のダウンロード・成果物を作ってから Xcode プロジェクト生成
         echo "== warm-up ==" >> "$log"
+        # 直前の構成 (SKIE あり/なしなど) の成果物が残っていると混ざるので、最初に必ず消す
+        gradle "$log" clean
+        rm -rf "$DERIVED"
         if ! gradle "$log" "$TASK"; then
             echo "  warm-up の Gradle ビルドに失敗 → この構成をスキップ"; record 0 warmup 0 0 FAIL_GRADLE; continue
         fi

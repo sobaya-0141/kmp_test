@@ -21,7 +21,7 @@ import androidx.compose.ui.Modifier
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pokemonSdk = (application as KmpTestApplication).pokemonSdk
+        val appGraph = (application as KmpTestApplication).appGraph
 
         setContent {
             MaterialTheme {
@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
                             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Swift export デモ") })
                         }
                         when (selectedTab) {
-                            0 -> PokedexScreen(sdk = pokemonSdk)
+                            0 -> PokedexScreen(appGraph = appGraph)
                             else -> DemoScreen()
                         }
                     }

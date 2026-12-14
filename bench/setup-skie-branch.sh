@@ -28,8 +28,12 @@ if [ ! -d .git ]; then
     git init -q -b main
     git add -A
     git "${GIT_ID[@]}" commit -qm "Swift export 版 (Kotlin 2.5.0)"
-elif [ -n "$(git status --porcelain)" ]; then
-    echo "注意: main に未コミットの変更があります。objc-skie は最後のコミット (HEAD) から作られます。"
+elif [ -n "$(git status --porcelain -- . ':!bench/results' ':!logs')" ]; then
+    # objc-skie は最後のコミットから作るので、未コミットの変更があると古いコードで比較してしまう
+    echo "エラー: main に未コミットの変更があります。先にコミットしてから実行してください:"
+    echo "  git add -A && git commit -m '...'"
+    git status --short -- . ':!bench/results' ':!logs' | head -10
+    exit 1
 fi
 
 if git show-ref --verify --quiet refs/heads/objc-skie; then

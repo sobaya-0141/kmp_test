@@ -1,8 +1,11 @@
-// Kotlin (shared) で定義した API を Swift export 経由で呼ぶデモ。
-// 凡例は shared/src/commonMain/kotlin/com/example/kmptest/Basics.kt の先頭を参照。
+// Kotlin で定義した API を Swift export 経由で呼ぶデモ。
+// 凡例は sample/swiftexport/src/commonMain/kotlin/com/example/kmptest/Basics.kt の先頭を参照。
 import Foundation
-import KotlinRuntime   // KotlinBase (Kotlin の interface を Swift で実装するときの基底クラス)
-import Shared
+import KotlinRuntime          // KotlinBase (Kotlin の interface を Swift で実装するときの基底クラス)
+import SwiftExportSample      // :sample:swiftexport (Basics.kt など)
+import Shared                 // :shared (AppGraph / createAppGraph)
+import PokemonListFeature     // :feature:pokemonlist
+import PokemonDetailFeature   // :feature:pokemondetail
 
 func section(_ title: String) { print("\n=== \(title) ===") }
 
@@ -141,33 +144,40 @@ vm.clear()
 
 // ── Pokédex (Ktor + Room + Metro) ─────────────
 section("Pokédex (Ktor + Room + Metro)")
-let sdk = createPokemonSdk()                         // appleMain の入口。中で Metro の AppGraph を組み立てる
-let listVM = sdk.pokemonListViewModel()
+let appGraph = createAppGraph()                      // appleMain の入口。中で Metro の DI グラフを組み立てる
 
-// 一覧: Room のキャッシュ → PokeAPI で最新化、の流れを StateFlow で受け取る
+// 一覧: Room のキャッシュ → PokeAPI で最新化、の流れを ViewModel の StateFlow で受け取る
+let listVM = appGraph.pokemonListViewModel()
 listLoop: for try await state in listVM.state.asAsyncSequence() {
     switch state.sealedType() {
     case .loading:
-        print("loading...")
+        print("list: loading...")
     case let .content(c):
         let names = c.value.pokemons.prefix(5).map { "No.\($0.id) \($0.name)" }
-        print("content (\(c.value.pokemons.count) 件, refreshing=\(c.value.isRefreshing)):", names)
-        if !c.value.isRefreshing { break listLoop }    // 最新化が終わったら抜ける (= Kotlin 側の collect もキャンセルされる)
+        print("list: \(c.value.pokemons.count) 件 (refreshing=\(c.value.isRefreshing))", names)
+        if !c.value.isRefreshing { break listLoop }    // 最新化が終わったら抜ける (= Kotlin 側の collect もキャンセル)
     case let .failure(f):
-        print("failure:", f.value.message)
+        print("list failure:", f.value.message)
         break listLoop
     }
 }
 listVM.close()
 
-// 詳細: 1 回目は PokeAPI、2 回目は Room のキャッシュから返る
-do {
-    let pikachu = try await sdk.pokemonDetail(id: 25)
-    print("detail:", pikachu.name, pikachu.types, "\(pikachu.heightCm)cm", "\(pikachu.weightKg)kg")
-    let cached = try await sdk.pokemonDetail(id: 25)
-    print("cached:", cached.name)
-} catch let e as PokemonError {
-    print("PokemonError:", e.message ?? "")
+// 詳細: ViewModel を作ると読み込みが始まる (2 回目以降は Room のキャッシュから返る)
+let detailVM = appGraph.pokemonDetailViewModel(pokemonId: 25)
+detailLoop: for try await state in detailVM.state.asAsyncSequence() {
+    switch state.sealedType() {
+    case .loading:
+        print("detail: loading...")
+    case let .content(c):
+        let d = c.value.detail
+        print("detail:", d.name, d.types, "\(d.heightCm)cm", "\(d.weightKg)kg")
+        if !c.value.isRefreshing { break detailLoop }
+    case let .failure(f):
+        print("detail failure:", f.value.message)
+        break detailLoop
+    }
 }
+detailVM.close()
 
 print("\nDone.")
