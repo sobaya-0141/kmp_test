@@ -19,15 +19,19 @@ import org.junit.runner.RunWith
  * PR の動作動画を撮るためのシナリオ。
  *
  * 座標で操作すると画面が変わるたびに壊れるので、Compose UI テストで「文字」を目印に操作する。
- * apksim の撮影は毎秒数枚程度なので、操作のあいだに pause() を入れて見えるようにしている。
+ * 撮影 (ScreenRecorderRule) は毎秒数枚程度なので、操作のあいだに pause() を入れて見えるようにしている。
  * 録画しない普段の UI テストでは pause() を入れないこと。
  */
 @DemoScenario
 @RunWith(AndroidJUnit4::class)
 class PokedexDemoScenarioTest {
 
-    @get:Rule
+    @get:Rule(order = 0)
     val compose = createAndroidComposeRule<MainActivity>()
+
+    // Activity の起動後に撮り始め、閉じる前に止める
+    @get:Rule(order = 1)
+    val recorder = ScreenRecorderRule()
 
     private fun pause(millis: Long = 1_200) {
         compose.waitForIdle()

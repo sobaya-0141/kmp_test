@@ -53,7 +53,7 @@ $marker
 ${ARTIFACT_URL:+- [ログ・スクリーンショット一式 (Artifact)]($ARTIFACT_URL)}
 ${RUN_URL:+- [ワークフローの実行結果]($RUN_URL)}
 
-<sub>apksim (Android CLI の非公開の実験機能) でエミュレータを使わずに動かし、スクリーンショットを連続で撮って作っています。コマ送りに見えるのはそのためです。</sub>
+<sub>apksim (Android CLI の非公開の実験機能) でエミュレータを使わずに動かし、UI テストの中で画面を毎秒数枚保存して作っています。コマ送りに見えるのはそのためです。</sub>
 EOF
 )
 

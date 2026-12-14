@@ -124,7 +124,8 @@ Android は Kotlin から Kotlin を呼ぶだけなので、**Swift export の�
 PR ごとにアプリを操作して動画を撮り、PR コメントに貼る。
 
 - 操作: `androidApp/src/androidTest/.../PokedexDemoScenarioTest.kt` (`@DemoScenario`)。文字を目印に Compose UI テストで操作する
-- 撮影: apksim には録画機能が無いため、`android apksim -- screenshot` を連続実行して MP4 / GIF にする (毎秒数枚のコマ送り)
+- 撮影: apksim には録画機能が無く、`am instrument` で動くテストは `android apksim -- screenshot` でも撮れないため、
+  テストの中で画面を連続保存し (`ScreenRecorderRule`)、`adb pull` して MP4 / GIF にする (毎秒数枚のコマ送り)
 - 貼り方: API では PR に動画を添付できないので、GIF を `pr-media` ブランチに push して画像として埋め込む。PR が閉じたら削除
 - CI: `.github/workflows/android-pr-demo.yml` (ubuntu-latest)。実験機能なので失敗してもマージは止めない
 

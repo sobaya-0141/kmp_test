@@ -18,6 +18,7 @@ export TEST_RUNNER=com.example.kmptest.android.test/androidx.test.runner.Android
 # @DemoScenario が付いたテストだけを実行する
 export TEST_ARGS="-e annotation com.example.kmptest.android.DemoScenario"
 export TEST_OUT=${TEST_OUT:-build/apksim/demo}
-export RECORD=1
+# テスト中に ScreenRecorderRule が画面を保存する場所
+export FRAMES_DIR=/sdcard/Android/data/com.example.kmptest.android/files/demo-frames
 
 scripts/apksim/run-android-test.sh

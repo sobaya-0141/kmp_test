@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""capture-frames.sh で撮ったスクリーンショットを MP4 と GIF にまとめる。
+"""ScreenRecorderRule (UI テスト) が保存した画面を MP4 と GIF にまとめる。
 
 使い方: make_video.py <frames ディレクトリ> <出力ディレクトリ>
 出力: demo.mp4 (PR からダウンロードして見る用) / demo.gif (PR コメントに埋め込む用) / last.png
@@ -29,7 +29,7 @@ def main():
             name, ts = line.split()
             rows.append((name, float(ts)))
     if len(rows) < 2:
-        sys.exit(f"フレームが {len(rows)} 枚しかありません。{frames}/../capture.log を確認してください")
+        sys.exit(f"フレームが {len(rows)} 枚しかありません。{frames} に index.txt と PNG があるか確認してください")
 
     concat = os.path.join(frames, "concat.txt")
     with open(concat, "w") as f:

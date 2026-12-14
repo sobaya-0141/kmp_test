@@ -1,7 +1,7 @@
 # PR ごとに Android アプリを apksim (エミュレータ不要) で動かし、動作動画を PR コメントに貼る。
 #
 # 流れ: ビルド → apksim を adbd モードで起動 → デモシナリオ (@DemoScenario の UI テスト) を実行しながら
-#       スクリーンショットを連続撮影 → MP4 / GIF に変換 → pr-media ブランチに push → PR にコメント
+#       テストの中で画面を連続保存 → MP4 / GIF に変換 → pr-media ブランチに push → PR にコメント
 #
 # 注意: apksim は Android CLI の非公開の実験機能で、予告なく動かなくなる可能性がある。
 #       そのためこのジョブは PR のマージを止めない設定 (continue-on-error) にしている。
