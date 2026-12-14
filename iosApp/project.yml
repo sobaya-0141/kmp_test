@@ -1,20 +1,14 @@
-# XcodeGen 用の定義 (brew install xcodegen)
-#   1) リポジトリ直下で ./scripts/export-swift.sh   (Swift Package を生成)
-#   2) cd iosApp && xcodegen generate
-#   3) open KmpTestApp.xcodeproj
+# objc-skie ブランチ版 (比較用): ObjC export の .framework + SKIE を使う iOS アプリ
+#   cd iosApp && xcodegen generate && open KmpTestApp.xcodeproj
+#
+# main (Swift export) との違い:
+#   - Swift Package ではなく、ビルド前に Gradle で Shared.framework を作って直接リンクする
+#     (KMP の標準的な「直接統合」。Xcode のビルドのたびに Gradle が走る)
 name: KmpTestApp
 options:
   bundleIdPrefix: com.example.kmptest
-  # Xcode 27.2 は同じ場所を Folder と Swift Package の両方として開けない。
-  # パッケージ依存を残し、XcodeGen が追加する通常のフォルダ参照だけを取り除く。
-  postGenCommand: python3 ../scripts/fix-xcode-package-references.py
   deploymentTarget:
-    iOS: "18.0"          # Swift export は iOS 18.0 以上が必須 (未満だとビルド失敗)
-
-packages:
-  # Gradle が生成するローカル Swift Package (Debug を参照。Release を使うなら Release に変える)
-  Shared:
-    path: ../shared/SwiftPackage/Debug
+    iOS: "17.0"          # ObjC export なら iOS 18 未満もサポートできる (Swift export は 18.0 以上が必須。17 なのは ContentUnavailableView のため)
 
 targets:
   KmpTestApp:
@@ -22,18 +16,21 @@ targets:
     platform: iOS
     sources:
       - KmpTestApp
-    # xcodebuild から -scheme KmpTestApp でビルドできるようにスキームを生成する
     scheme: {}
-    dependencies:
-      - package: Shared
-        product: SharedLibrary     # moduleName + "Library"。import は `import Shared`
+    preBuildScripts:
+      - name: Build Kotlin framework (Gradle)
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.kmptest.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.kmptest.app.skie
         SWIFT_VERSION: "5.0"
-        ENABLE_USER_SCRIPT_SANDBOXING: NO   # Swift export の要件
-        # Kotlin 側は iosSimulatorArm64 (Apple Silicon) しか作っていないので、Intel 用シミュレータはビルドしない
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -framework Shared"
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         CODE_SIGN_STYLE: Automatic

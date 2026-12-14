@@ -1,21 +1,15 @@
-// Pokédex 画面 (一覧 → 詳細)。
-// 画面が触るのは Kotlin の ViewModel (state を描画する / 操作を伝える) だけ。
-// Android 版 (androidApp/.../PokedexScreen.kt) と同じ ViewModel を使っている。
+// objc-skie ブランチ版の Pokédex 画面。
+// main (Swift export) 版の iosApp/KmpTestApp/PokedexView.swift と同じ画面を ObjC export + SKIE で書いたもの。
+// どちらも画面が触るのは Kotlin の ViewModel だけ。見比べると Swift から見た API の違いが分かる。
 import SwiftUI
-import Shared                 // AppGraph / createAppGraph
-import PokemonListFeature     // PokemonListViewModel / PokemonListUiState
-import PokemonDetailFeature   // PokemonDetailViewModel / PokemonDetailUiState
-import PokemonModel           // Pokemon / PokemonDetail
+import Shared   // ObjC export では全モジュールが 1 つの framework に入るので import は 1 つ
 
-/// Kotlin の DI グラフ (AppGraph) はアプリ全体で 1 つにする。
-/// HttpClient や Room の DB はグラフ内でシングルトンなので、作り直すと二重に作られてしまう。
 enum AppDependencies {
-    static let appGraph = createAppGraph()   // [✅ SE] appleMain のトップレベル関数
+    // [SKIE] トップレベル関数がグローバル関数になる (SKIE 無しだと AppGraph_appleKt.createAppGraph())
+    static let appGraph = createAppGraph()
 }
 
-/// Kotlin の ViewModel を SwiftUI の画面の寿命に結び付ける。
-/// @StateObject に包むことで「画面ごとに 1 回だけ作る」「画面が消えたら close() する」を保証する。
-/// (View の struct は何度も作り直されるので、@State に直接入れると ViewModel が余分に作られてしまう)
+/// Kotlin の ViewModel を SwiftUI の画面の寿命に結び付ける (main 版と同じ)
 final class ViewModelHolder<ViewModel>: ObservableObject {
     let viewModel: ViewModel
     private let close: (ViewModel) -> Void
@@ -35,21 +29,28 @@ struct PokedexView: View {
         AppDependencies.appGraph.pokemonListViewModel(),
         close: { $0.close() }
     )
+    @State private var state: (any PokemonListUiState)?
 
     var body: some View {
         let viewModel = holder.viewModel
         NavigationStack {
-            // [❌ SE → SKIE] SKIE なら Observing(viewModel.state) { state in ... } と書けた。
-            //   Swift export では StateFlow を AsyncSequence で回す FlowObserver (自作) で代用する
-            FlowObserver(
-                initial: viewModel.state.value,
-                sequence: { viewModel.state.asAsyncSequence() }
-            ) { state in
-                PokemonListContent(state: state, onRefresh: { viewModel.refresh() })
+            Group {
+                if let state {
+                    PokemonListContent(state: state, onRefresh: { viewModel.refresh() })
+                } else {
+                    ProgressView()
+                }
             }
-            .navigationTitle("Pokédex")
+            .navigationTitle("Pokédex (SKIE)")
             .navigationDestination(for: Int32.self) { id in
                 PokemonDetailView(id: id)
+            }
+            .task {
+                // [SKIE] StateFlow がそのまま AsyncSequence として for await で回せる
+                //   Swift export 版は viewModel.state.asAsyncSequence() を自作の FlowObserver で回している
+                for await newState in viewModel.state {
+                    state = newState
+                }
             }
         }
     }
@@ -60,37 +61,37 @@ private struct PokemonListContent: View {
     let onRefresh: () -> Void
 
     var body: some View {
-        // [✅ SE / 旧SKIE] sealed interface → sealedType() で網羅 switch (SKIE なら onEnum(of: state))
-        switch state.sealedType() {
+        // [SKIE] onEnum(of:) で sealed interface を網羅 switch
+        //   Swift export 版は state.sealedType() で、ケースの中身に .value を挟む必要がある
+        switch onEnum(of: state) {
         case .loading:
             ProgressView()
 
-        case let .failure(f):
+        case .failure(let f):
             ContentUnavailableView {
                 Label("読み込めませんでした", systemImage: "wifi.exclamationmark")
             } description: {
-                Text(f.value.message)
+                Text(f.message)
             } actions: {
                 Button("再試行", action: onRefresh)
             }
 
-        case let .content(c):
+        case .content(let c):
             List {
-                if let message = c.value.errorMessage {
+                if let message = c.errorMessage {
                     Text("キャッシュを表示しています: \(message)")
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
-                ForEach(c.value.pokemons, id: \.id) { pokemon in
+                ForEach(c.pokemons, id: \.id) { pokemon in
                     NavigationLink(value: pokemon.id) {
                         PokemonRow(pokemon: pokemon)
                     }
                 }
             }
-            // refresh() は Kotlin 側で launch するだけ (完了を待たない)。進捗は isRefreshing で表示する
             .refreshable { onRefresh() }
             .overlay(alignment: .top) {
-                if c.value.isRefreshing { ProgressView().padding(.top, 8) }
+                if c.isRefreshing { ProgressView().padding(.top, 8) }
             }
         }
     }
@@ -110,7 +111,6 @@ private struct PokemonRow: View {
 
             VStack(alignment: .leading) {
                 Text(pokemon.name).font(.headline)
-                // Kotlin の Int は Swift では Int32
                 Text(String(format: "No.%03d", pokemon.id)).font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -121,9 +121,9 @@ private struct PokemonRow: View {
 
 struct PokemonDetailView: View {
     @StateObject private var holder: ViewModelHolder<PokemonDetailViewModel>
+    @State private var state: (any PokemonDetailUiState)?
 
     init(id: Int32) {
-        // StateObject(wrappedValue:) の中身は、この画面で最初の 1 回だけ評価される
         _holder = StateObject(wrappedValue: ViewModelHolder(
             AppDependencies.appGraph.pokemonDetailViewModel(pokemonId: id),
             close: { $0.close() }
@@ -132,14 +132,20 @@ struct PokemonDetailView: View {
 
     var body: some View {
         let viewModel = holder.viewModel
-        FlowObserver(
-            initial: viewModel.state.value,
-            sequence: { viewModel.state.asAsyncSequence() }
-        ) { state in
-            PokemonDetailContent(state: state)
+        Group {
+            if let state {
+                PokemonDetailContent(state: state)
+            } else {
+                ProgressView()
+            }
         }
         .toolbar {
             Button("再取得") { viewModel.refresh() }
+        }
+        .task {
+            for await newState in viewModel.state {
+                state = newState
+            }
         }
     }
 }
@@ -148,20 +154,20 @@ private struct PokemonDetailContent: View {
     let state: any PokemonDetailUiState
 
     var body: some View {
-        switch state.sealedType() {
+        switch onEnum(of: state) {
         case .loading:
             ProgressView()
 
-        case let .failure(f):
+        case .failure(let f):
             ContentUnavailableView("読み込めませんでした", systemImage: "exclamationmark.triangle",
-                                   description: Text(f.value.message))
+                                   description: Text(f.message))
 
-        case let .content(c):
-            let detail = c.value.detail
+        case .content(let c):
+            let detail = c.detail
             ScrollView {
                 VStack(spacing: 12) {
-                    if c.value.isRefreshing { ProgressView() }
-                    if let message = c.value.errorMessage {
+                    if c.isRefreshing { ProgressView() }
+                    if let message = c.errorMessage {
                         Text(message).font(.footnote).foregroundStyle(.red)
                     }
                     AsyncImage(url: URL(string: detail.imageUrl)) { image in
