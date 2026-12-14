@@ -1,0 +1,121 @@
+# PR ごとに Android アプリを apksim (エミュレータ不要) で動かし、動作動画を PR コメントに貼る。
+#
+# 流れ: ビルド → apksim を adbd モードで起動 → デモシナリオ (@DemoScenario の UI テスト) を実行しながら
+#       スクリーンショットを連続撮影 → MP4 / GIF に変換 → pr-media ブランチに push → PR にコメント
+#
+# 注意: apksim は Android CLI の非公開の実験機能で、予告なく動かなくなる可能性がある。
+#       そのためこのジョブは PR のマージを止めない設定 (continue-on-error) にしている。
+name: Android PR demo (apksim)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - "androidApp/**"
+      - "feature/**"
+      - "domain/**"
+      - "repository/**"
+      - "core/**"
+      - "shared/**"
+      - "gradle/**"
+      - "build-logic/**"
+      - "*.gradle.kts"
+      - "scripts/apksim/**"
+      - ".github/workflows/android-pr-demo.yml"
+
+permissions:
+  contents: write       # pr-media ブランチへの push
+  pull-requests: write  # PR へのコメント
+
+concurrency:
+  group: android-pr-demo-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    # fork からの PR はトークンに書き込み権限が無いので対象外
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: apksim のパックをキャッシュ
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/cli/packs
+          key: apksim-packs-${{ runner.os }}-v1
+
+      - name: Android CLI と adb / ffmpeg を用意
+        run: |
+          scripts/apksim/install-android-cli.sh
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
+      - name: ビルド
+        # iOS ターゲットは Linux ではビルドできないので、Android のタスクだけを指定する
+        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest
+
+      - name: デモシナリオを実行して録画
+        id: record
+        env:
+          SKIP_BUILD: "1"
+        run: scripts/apksim/record-demo.sh
+
+      - name: 録画とログを Artifact に保存
+        id: artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apksim-demo-pr${{ github.event.pull_request.number }}
+          path: |
+            build/apksim/demo/demo.mp4
+            build/apksim/demo/demo.gif
+            build/apksim/demo/last.png
+            build/apksim/demo/junit.xml
+            build/apksim/demo/instrument.txt
+            build/apksim/demo/logcat.txt
+            build/apksim/*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: PR に動画を貼る
+        if: always() && hashFiles('build/apksim/demo/demo.gif') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MEDIA_DIR: build/apksim/demo
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+          TEST_RESULT: ${{ steps.record.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/apksim/publish-pr-media.sh
+
+  # PR が閉じたら pr-media ブランチからその PR の動画を消す (ブランチが太り続けないように)
+  cleanup:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: pr-media から削除
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git ls-remote --exit-code --heads "$remote" pr-media || exit 0
+          git clone --quiet --depth 1 --branch pr-media "$remote" media
+          cd media
+          [ -d "pr/$PR_NUMBER" ] || exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r --quiet "pr/$PR_NUMBER"
+          git commit --quiet -m "PR #$PR_NUMBER の動作動画を削除"
+          git push --quiet origin pr-media

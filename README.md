@@ -118,6 +118,25 @@ Android は Kotlin から Kotlin を呼ぶだけなので、**Swift export の�
 (デフォルト引数・ジェネリックな sealed・型付きジェネリクスも全部そのまま使えます)。
 `DemoScreen.kt` に iOS 側との違いをコメントしてあるので、`iosApp/ContentView.swift` と見比べてください。
 
+## PR に Android の動作動画を貼る (apksim)
+
+エミュレータを使わずに APK を動かせる apksim (Android CLI の非公開の実験機能) で、
+PR ごとにアプリを操作して動画を撮り、PR コメントに貼る。
+
+- 操作: `androidApp/src/androidTest/.../PokedexDemoScenarioTest.kt` (`@DemoScenario`)。文字を目印に Compose UI テストで操作する
+- 撮影: apksim には録画機能が無いため、`android apksim -- screenshot` を連続実行して MP4 / GIF にする (毎秒数枚のコマ送り)
+- 貼り方: API では PR に動画を添付できないので、GIF を `pr-media` ブランチに push して画像として埋め込む。PR が閉じたら削除
+- CI: `.github/workflows/android-pr-demo.yml` (ubuntu-latest)。実験機能なので失敗してもマージは止めない
+
+ローカル (Mac) で試す:
+
+```sh
+scripts/apksim/install-android-cli.sh   # 初回のみ。~/.local/bin に android コマンドが入る
+scripts/apksim/record-demo.sh           # build/apksim/demo/demo.mp4, demo.gif ができる
+```
+
+adb (Android SDK の platform-tools) と ffmpeg が PATH に必要。
+
 ## 要件
 
 - Kotlin 2.5.0 以上 / Gradle 9.4.1 (wrapper) / AGP 9.2.1
